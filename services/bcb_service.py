@@ -5,9 +5,13 @@ import requests
 from config.database import database
 from config.logger import Logger
 from config.settings import settings
+from enums.notification_status import NotificationStatus
 from models.normative import BcbNormative
-from services.whatsapp_service import WhatsappService
-from utils.normative_data_utils import format_bcb_normative_data
+from models.notification import Notification
+from utils.normative_data_utils import (
+    format_bcb_message,
+    format_bcb_normative_data,
+)
 from utils.normative_list import NORMATIVE_LIST
 
 
@@ -15,13 +19,14 @@ class BcbService:
     def __init__(self):
         self.__base_url = settings.BCB_BASE_URL
         self.__headers = {'User-Agent': 'curl/7.81.0', 'Accept': '*/*'}
-        self.__whatsapp_service = WhatsappService()
         self.__logger = Logger(__name__)
 
     def __get_normatives(self):
         self.__logger.info('Fetching BCB normatives...')
         response = requests.get(
-            url=self.__base_url, headers=self.__headers, timeout=(5, 30),
+            url=self.__base_url,
+            headers=self.__headers,
+            timeout=(5, 30),
         )
 
         if response.status_code != HTTPStatus.OK:
@@ -51,7 +56,14 @@ class BcbService:
                 new_normative = BcbNormative(**normative)
                 self.__logger.debug(f'New BCB normative: {new_normative.title}')
                 session.add(new_normative)
-                self.__whatsapp_service.send_bcb_message(new_normative)
+                session.add(
+                    Notification(
+                        bcb_normative_id=new_normative.id,
+                        recipient=settings.EVOLUTION_GROUP_JID,
+                        message=format_bcb_message(new_normative),
+                        status=NotificationStatus.QUEUED,
+                    )
+                )
             session.commit()
         finally:
             session_generator.close()

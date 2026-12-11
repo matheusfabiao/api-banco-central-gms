@@ -6,7 +6,7 @@ API e Bot desenvolvidos em Python para o monitoramento automatizado de normativo
 
 - **Linguagem:** Python 3.14+
 - **Gerenciador de Pacotes e Ambientes:** [uv](https://github.com/astral-sh/uv)
-- **Agendamento de Tarefas:** APScheduler (Roda verificações a cada 10 minutos, entre 6h e 22h)
+- **Agendamento de Tarefas:** APScheduler (BCB a cada 10 minutos, CVM a cada hora e notificações a cada minuto)
 - **Banco de Dados:** PostgreSQL (utlizando SQLAlchemy ORM e Alembic para migrations)
 - **Integração:** Evolution API (Envios pro WhatsApp) e Requests (Busca na API pública do BCB)
 - **Infraestrutura:** Docker & Docker Compose (Stack completa: App, Evolution API, Postgres, Redis)
@@ -24,6 +24,17 @@ A aplicação monitora e notifica sempre que um dos seguintes tipos de normativo
 - 🟢 Portaria Conjunta
 - 🟢 Ato Normativo Conjunto
 - 🟢 Decisão Conjunta
+
+## 📬 Fila de Notificações
+
+A captura de uma normativa e a entrega da notificação são operações independentes. O `BcbService` e o `CvmService` gravam a normativa e uma notificação com status `QUEUED` na mesma transação (padrão **Transactional Outbox**). O envio para a Evolution API é feito depois, por jobs separados:
+
+- **Notification Dispatch** (a cada minuto): envia notificações `QUEUED` ou `ERROR` elegíveis, registra o `message_id` retornado e aplica espera crescente entre tentativas em caso de falha.
+- **Notification Reconciliation** (a cada minuto): consulta as tabelas `Message` e `MessageUpdate` do banco da Evolution (configurado em `EVOLUTION_DATABASE_URL`) para atualizar os status `PENDING`, `SERVER_ACK`, `DELIVERED`, `ERROR` e `UNKNOWN`.
+
+Falhas persistentes são registradas com nível `CRITICAL` no log após o número máximo de tentativas. Notificações `PENDING` ou `UNKNOWN` antigas também geram alerta e não são reenviadas automaticamente. A configuração `NOTIFICATION_MAX_AGE_HOURS` impede que uma indisponibilidade prolongada gere uma avalanche de retentativas quando o serviço voltar. Um timeout durante o `POST` fica como `UNKNOWN` e só é reenviado depois que a reconciliação confirma que a mensagem não existe na Evolution.
+
+Os valores padrão são `NOTIFICATION_BATCH_SIZE=5`, `NOTIFICATION_MAX_ATTEMPTS=3` e `NOTIFICATION_MAX_AGE_HOURS=24`.
 
 ## 📦 Como Instalar e Executar
 
@@ -54,6 +65,8 @@ O primeiro passo antes de rodar qualquer coisa é configurar as variáveis de am
    ```
 2. Edite o `.env` e foque nas variáveis indispensáveis:
    - Configurações da **Evolution API**: `AUTHENTICATION_API_KEY`, `EVOLUTION_INSTANCE_NAME`, `EVOLUTION_GROUP_JID` (ex: `123456789@g.us`).
+   - Banco de leitura da **Evolution** para reconciliar status: `EVOLUTION_DATABASE_URL`.
+   - Ajustes da fila (opcionais): `NOTIFICATION_MAX_ATTEMPTS`, `NOTIFICATION_BACKOFF_BASE_SECONDS`, `NOTIFICATION_BACKOFF_MAX_SECONDS`, `NOTIFICATION_BATCH_SIZE`, `NOTIFICATION_MAX_AGE_HOURS`, `NOTIFICATION_UNKNOWN_GRACE_SECONDS`, `NOTIFICATION_PENDING_STALE_SECONDS` e `NOTIFICATION_RECONCILIATION_GRACE_SECONDS`.
    - Credenciais do **PostgreSQL** e **Redis**: `DATABASE_CONNECTION_URI`, `APP_DATABASE_URL`, etc.
 
 ### Executando o Projeto
@@ -147,6 +160,14 @@ As migrations ficam a cargo do `Alembic` localizando-se na pasta `migrations/`.
   ```bash
   uv run alembic upgrade head
   ```
+
+## 🧪 Testes
+
+Os testes usam `unittest`, um banco SQLite em memória e dublês para a Evolution API. Não é necessário subir a Evolution, o PostgreSQL ou o WhatsApp para executá-los:
+
+```bash
+uv run task test
+```
 
 ## 🛠️ Utilitários (Taskipy)
 

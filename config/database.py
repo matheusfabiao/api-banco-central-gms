@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
@@ -17,6 +19,18 @@ class Database:
         session = self.__session_local()
         try:
             yield session
+        finally:
+            session.close()
+
+    @contextmanager
+    def session_scope(self):
+        session = self.__session_local()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
         finally:
             session.close()
 

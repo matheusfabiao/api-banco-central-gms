@@ -7,6 +7,7 @@ from alembic import context
 
 from config.settings import settings
 from models.normative import Normative, BcbNormative, CvmNormative
+from models.notification import Notification  # noqa: F401
 
 
 # this is the Alembic Config object, which provides

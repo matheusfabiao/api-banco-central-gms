@@ -6,23 +6,30 @@ from bs4 import BeautifulSoup
 from config.database import database
 from config.logger import Logger
 from config.settings import settings
+from enums.notification_status import NotificationStatus
 from models.normative import CvmNormative
-from services.whatsapp_service import WhatsappService
-from utils.normative_data_utils import format_cvm_date, format_cvm_url, generate_cvm_id
+from models.notification import Notification
+from utils.normative_data_utils import (
+    format_cvm_date,
+    format_cvm_message,
+    format_cvm_url,
+    generate_cvm_id,
+)
 
 
 class CvmService:
     def __init__(self):
         self.__base_url = settings.CVM_BASE_URL
         self.__headers = {'User-Agent': 'curl/7.81.0', 'Accept': '*/*'}
-        self.__whatsapp_service = WhatsappService()
         self.__logger = Logger(__name__)
 
     def __get_normatives(self):
         self.__logger.info('Fetching CVM normatives...')
 
         response = requests.get(
-            url=self.__base_url, headers=self.__headers, timeout=(5, 30),
+            url=self.__base_url,
+            headers=self.__headers,
+            timeout=(5, 30),
         )
 
         if response.status_code != HTTPStatus.OK:
@@ -91,7 +98,14 @@ class CvmService:
                 new_normative = CvmNormative(**normative)
                 self.__logger.debug(f'New CVM normative: {new_normative.title}')
                 session.add(new_normative)
-                self.__whatsapp_service.send_cvm_message(new_normative)
+                session.add(
+                    Notification(
+                        cvm_normative_id=new_normative.id,
+                        recipient=settings.EVOLUTION_GROUP_JID,
+                        message=format_cvm_message(new_normative),
+                        status=NotificationStatus.QUEUED,
+                    )
+                )
             session.commit()
         finally:
             session_generator.close()

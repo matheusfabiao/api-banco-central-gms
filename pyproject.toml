@@ -30,6 +30,9 @@ extend-exclude = ['migrations']
 preview = true
 select = ['I', 'F', 'E', 'W', 'PL', 'PT']
 
+[tool.ruff.lint.per-file-ignores]
+'tests/**' = ['PLR0904', 'PLR6301', 'PT009', 'PT027']
+
 [tool.ruff.format]
 preview = true
 quote-style = 'single'
@@ -39,6 +42,7 @@ pre_lint = 'typos'
 lint = 'ruff check'
 pre_format = 'ruff check --fix'
 format = 'ruff format'
+test = 'uv run python -m unittest discover -s tests -t . -v'
 build = 'docker compose build --no-cache'
 db_up = 'docker compose up -d postgres'
 db_shell = 'docker compose exec postgres psql -U postgres'
@@ -51,4 +55,4 @@ down = 'docker compose down'
 downv = 'docker compose down -v'
 
 pre_db_clean = 'task db_up'
-db_clean = 'docker compose exec -T postgres psql -U postgres -c "TRUNCATE TABLE cvm_normatives; TRUNCATE TABLE bcb_normatives;"'
+db_clean = 'docker compose exec -T postgres psql -U postgres -c "TRUNCATE TABLE notifications, cvm_normatives, bcb_normatives CASCADE;"'
