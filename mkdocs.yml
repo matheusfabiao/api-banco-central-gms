@@ -1,0 +1,18 @@
+site_name: GMS BCB API
+site_description: Monitoramento de normativos BCB/CVM e notificações via Evolution API
+theme:
+  name: material
+  language: pt-BR
+
+nav:
+  - Início: index.md
+  - Arquitetura:
+      - Outbox e Evolution API: arquitetura/outbox-evolution.md
+  - Operação:
+      - Runbook Evolution: operacao/runbook-evolution.md
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true

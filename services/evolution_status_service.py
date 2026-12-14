@@ -7,7 +7,9 @@ from config.settings import settings
 class EvolutionStatusRepository:
     """Read-only access to the Evolution API message status tables."""
 
-    __TERMINAL_STATUSES = {'DELIVERED', 'READ', 'PLAYED'}
+    # SERVER_ACK only means the server received the message; DELIVERY_ACK
+    # and later confirmations prove actual delivery.
+    __TERMINAL_STATUSES = {'DELIVERY_ACK', 'DELIVERED', 'READ', 'PLAYED'}
 
     def __init__(self, engine=None):
         self.__logger = Logger(__name__)

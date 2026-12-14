@@ -1,3 +1,4 @@
+import socket
 from datetime import datetime, timedelta
 from http import HTTPStatus
 
@@ -17,6 +18,7 @@ class NotificationService:
     __EVOLUTION_STATUS_MAP = {
         'PENDING': NotificationStatus.PENDING,
         'SERVER_ACK': NotificationStatus.SERVER_ACK,
+        'DELIVERY_ACK': NotificationStatus.DELIVERED,
         'DELIVERED': NotificationStatus.DELIVERED,
         'READ': NotificationStatus.DELIVERED,
         'PLAYED': NotificationStatus.DELIVERED,
@@ -54,6 +56,7 @@ class NotificationService:
                 select(Notification)
                 .where(
                     Notification.created_at >= cutoff,
+                    Notification.attempts < self.__max_attempts,
                     or_(
                         and_(
                             Notification.status == NotificationStatus.QUEUED,
@@ -64,7 +67,6 @@ class NotificationService:
                         ),
                         and_(
                             Notification.status == NotificationStatus.ERROR,
-                            Notification.attempts < self.__max_attempts,
                             or_(
                                 Notification.next_attempt_at.is_(None),
                                 Notification.next_attempt_at <= now,
@@ -153,6 +155,9 @@ class NotificationService:
     def __dispatch_one(self, notification, now):
         notification.attempts += 1
         notification.last_attempt_at = now
+        # A new attempt has no message id until Evolution accepts it. Never
+        # reconcile an uncertain outcome against an id from a previous attempt.
+        notification.message_id = None
 
         try:
             data = self.__whatsapp_service.send_message(
@@ -170,7 +175,10 @@ class NotificationService:
             else:
                 self.__mark_error(notification, exc, now)
         except requests.ConnectionError as exc:
-            self.__mark_error(notification, exc, now)
+            if self.__is_pre_send_connection_error(exc):
+                self.__mark_error(notification, exc, now)
+            else:
+                self.__mark_unknown(notification, exc, now)
         except requests.RequestException as exc:
             self.__mark_unknown(notification, exc, now)
         except Exception as exc:
@@ -193,15 +201,26 @@ class NotificationService:
             message_id = message_id or data.get('id')
             raw_status = data.get('status')
 
-        if message_id and not notification.message_id:
-            notification.message_id = message_id
+        # Always replace the id with the one from the latest accepted attempt,
+        # including None when Evolution does not return an id.
+        notification.message_id = message_id
 
         mapped_status = self.__map_status(raw_status) or NotificationStatus.PENDING
         if mapped_status == NotificationStatus.ERROR:
-            notification.last_error = (
-                f'Evolution accepted the request but reported status={raw_status}'
-            )
-            self.__schedule_retry_or_alert(notification, now)
+            reason = f'Evolution accepted the request but reported status={raw_status}'
+            if self.__is_group(notification):
+                reason += '; delivery for a group is ambiguous.'
+                self.__mark_group_error_unknown(
+                    notification,
+                    now,
+                    expired=False,
+                    reason=reason,
+                    delay=self.__unknown_grace,
+                )
+            else:
+                notification.status = NotificationStatus.ERROR
+                notification.last_error = reason
+                self.__schedule_retry_or_alert(notification, now)
             return
 
         notification.status = mapped_status
@@ -316,6 +335,17 @@ class NotificationService:
             return
 
         if mapped_status == NotificationStatus.ERROR:
+            if self.__is_group(notification):
+                self.__mark_group_error_unknown(
+                    notification,
+                    now,
+                    expired=expired,
+                    reason=(
+                        'Evolution reported a delivery failure for a group '
+                        'message; delivery is ambiguous.'
+                    ),
+                )
+                return
             notification.status = NotificationStatus.ERROR
             if expired:
                 notification.next_attempt_at = None
@@ -410,6 +440,17 @@ class NotificationService:
             return
 
         if mapped_status == NotificationStatus.ERROR:
+            if self.__is_group(notification):
+                self.__mark_group_error_unknown(
+                    notification,
+                    now,
+                    expired=expired,
+                    reason=(
+                        'Evolution reported a delivery failure for a group '
+                        'message; delivery is ambiguous.'
+                    ),
+                )
+                return
             notification.status = NotificationStatus.ERROR
             if expired:
                 notification.next_attempt_at = None
@@ -444,6 +485,67 @@ class NotificationService:
         notification.delivered_at = notification.delivered_at or now
         notification.next_attempt_at = None
         notification.last_error = None
+
+    def __mark_group_error_unknown(
+        self,
+        notification,
+        now,
+        expired,
+        reason,
+        delay=None,
+    ):
+        """Keep ambiguous group failures as UNKNOWN instead of resending."""
+        notification.status = NotificationStatus.UNKNOWN
+        if delay is None:
+            delay = self.__pending_stale
+        notification.next_attempt_at = now + timedelta(seconds=delay)
+        if expired:
+            notification.last_error = reason
+            notification.last_error = self.__max_age_error_message(notification)
+            self.__alert_max_age(notification, now)
+            return
+        notification.last_error = reason
+        self.__alert_stale_pending(notification, now)
+
+    @staticmethod
+    def __is_group(notification) -> bool:
+        recipient = notification.recipient or ''
+        return str(recipient).lower().endswith('@g.us')
+
+    @staticmethod
+    def __is_pre_send_connection_error(exc) -> bool:
+        """Return True when the failure proves the POST was never sent."""
+        if isinstance(
+            exc,
+            (requests.ConnectTimeout, requests.exceptions.SSLError),
+        ):
+            return True
+
+        current = exc
+        seen = set()
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            if isinstance(current, (ConnectionRefusedError, socket.gaierror)):
+                return True
+            if type(current).__name__ in {
+                'NewConnectionError',
+                'NameResolutionError',
+            }:
+                return True
+            current = current.__cause__ or current.__context__
+
+        text = str(exc).lower()
+        return any(
+            marker in text
+            for marker in (
+                'connection refused',
+                'failed to establish a new connection',
+                'name or service not known',
+                'nodename nor servname',
+                'temporary failure in name resolution',
+                'getaddrinfo failed',
+            )
+        )
 
     def __alert_stale_pending(self, notification, now):
         if notification.alerted_at is not None:

@@ -129,3 +129,36 @@ class EvolutionStatusRepositoryTest(unittest.TestCase):
         )
 
         self.assertIsNone(message_id)
+
+    def test_get_status_maps_delivery_ack_to_delivered(self):
+        self.add_message('wamid.1', 'hello')
+        self.add_update('wamid.1', 'SERVER_ACK')
+        self.add_update('wamid.1', 'DELIVERY_ACK')
+
+        self.assertEqual(self.repository.get_status('wamid.1'), 'DELIVERED')
+
+    def test_get_status_keeps_server_ack_as_not_delivered(self):
+        self.add_message('wamid.1', 'hello')
+        self.add_update('wamid.1', 'PENDING')
+        self.add_update('wamid.1', 'SERVER_ACK')
+
+        self.assertEqual(self.repository.get_status('wamid.1'), 'SERVER_ACK')
+
+    def test_get_status_delivery_ack_wins_over_error(self):
+        self.add_message('wamid.1', 'hello')
+        self.add_update('wamid.1', 'ERROR')
+        self.add_update('wamid.1', 'DELIVERY_ACK')
+
+        self.assertEqual(self.repository.get_status('wamid.1'), 'DELIVERED')
+
+    def test_find_message_by_text_picks_most_recent_in_window(self):
+        self.add_message('wamid.old', 'hello', timestamp=100)
+        self.add_message('wamid.new', 'hello', timestamp=200)
+
+        message_id = self.repository.find_message_by_text(
+            '123456789@g.us',
+            'hello',
+            150,
+        )
+
+        self.assertEqual(message_id, 'wamid.new')

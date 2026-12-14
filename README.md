@@ -36,6 +36,8 @@ Falhas persistentes são registradas com nível `CRITICAL` no log após o númer
 
 Os valores padrão são `NOTIFICATION_BATCH_SIZE=5`, `NOTIFICATION_MAX_ATTEMPTS=3` e `NOTIFICATION_MAX_AGE_HOURS=24`.
 
+O `message_id` é atualizado a cada nova tentativa aceita e tentativas sem ID ou com resultado incerto não reutilizam IDs anteriores. `DELIVERY_ACK` é tratado como confirmação de entrega, enquanto `SERVER_ACK` não é. Em grupos, `ERROR`/`PENDING` são resultados ambíguos e não disparam reenvios automáticos indiscriminados. Detalhes do incidente, limitações da Evolution API e procedimento seguro de recuperação estão na documentação em [`docs/`](docs/) (MkDocs em `mkdocs.yml`).
+
 ## 📦 Como Instalar e Executar
 
 ### Pré-requisitos
